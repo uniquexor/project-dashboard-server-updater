@@ -1,0 +1,83 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch, Mock
+
+import packages
+import updater
+
+
+class Policy(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        home = Path(temp.name)
+        paths = patch.multiple(updater, HOME=home, LAST=home / 'last', PENDING=home / 'pending')
+        paths.start()
+        self.addCleanup(paths.stop)
+        self.plan = dict(manager='apt', packages=[['example', '1', '2', 'a' * 64]], download=1, space=2)
+
+    def test_digest_changes(self):
+        for field in ('manager', 'download', 'space', 'packages'):
+            self.assertNotEqual(packages.digest(self.plan), packages.digest(dict(self.plan, **{field: None})))
+        with self.assertRaisesRegex(packages.Blocked, 'changed'):
+            packages.review(approved='a' * 64, **self.plan)
+
+    def test_full_disk(self):
+        with patch.object(packages.shutil, 'disk_usage', return_value=Mock(free=0)):
+            with self.assertRaisesRegex(packages.Blocked, 'space'):
+                packages.review(approved=None, **self.plan)
+
+    def test_no_unplanned_apply(self):
+        for mode in ('refresh', 'all', 'shell'):
+            with self.assertRaises(packages.Blocked):
+                packages.execute(dict(mode=mode, stage='apply'), 'apt')
+
+    def test_offline_and_replay(self):
+        config = {'manager': 'apt'}
+        task = dict(job=1, stage='plan', mode='security')
+        with patch.object(updater, 'send', side_effect=[{'task': task}, {'accepted': True}]), \
+                patch.object(packages, 'execute', return_value={'plan': self.plan}):
+            updater.poll(config)
+        task.update(stage='apply', digest=packages.digest(self.plan))
+        with patch.object(updater, 'send', side_effect=[{'task': task}, OSError('offline')]), \
+                patch.object(packages, 'execute', return_value={'failed': [], 'reboot': False}) as apply:
+            with self.assertRaises(OSError):
+                updater.poll(config)
+            apply.assert_called_once()
+        self.assertTrue(updater.PENDING.exists())
+        with patch.object(updater, 'send', side_effect=[{'accepted': True}, {'task': task}, {'accepted': True}]) as send, \
+                patch.object(packages, 'execute') as apply:
+            updater.poll(config)
+            apply.assert_not_called()
+            self.assertEqual(send.call_args[0][1]['error'], 'changed')
+        self.assertFalse(updater.PENDING.exists())
+
+    def test_dnf_reject_removals_and_require_signatures(self):
+        import sys
+        dnf = Mock()
+        base = dnf.Base.return_value = unittest.mock.MagicMock()
+        base.__enter__.return_value = base
+        item = Mock()
+        item.action = dnf.transaction.PKG_ERASE
+        base.transaction.__iter__.return_value = [item]
+        with patch.dict(sys.modules, {'dnf': dnf, 'dnf.transaction': dnf.transaction}):
+            with self.assertRaisesRegex(packages.Blocked, 'remove'):
+                packages.dnf_plan('security', None)
+            base.add_security_filters.assert_called_once_with('gte', types=['security'])
+            base.transaction.__iter__.return_value = []
+            pkg = Mock()
+            pkg.repo.gpgcheck = False
+            base.transaction.install_set = [pkg]
+            with self.assertRaisesRegex(packages.Blocked, 'trust'):
+                packages.dnf_plan('all', None)
+            base.do_transaction.assert_not_called()
+
+    def test_failed_service(self):
+        with patch.object(packages, 'apt_plan'), patch.object(packages, 'failed_units', side_effect=[{'old'}, {'old', 'new'}]):
+            result = packages.execute(dict(mode='all', stage='apply', digest='a' * 64), 'apt')
+            self.assertEqual(result['failed'], ['new'])
+
+
+if __name__ == '__main__':
+    unittest.main()
