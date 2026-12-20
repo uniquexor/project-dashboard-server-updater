@@ -31,3 +31,11 @@ Stop the timer and wait until the oneshot service is inactive. Check for pending
 ## Tests
 
 Run `python3 -B -m unittest -v` as an ordinary Linux user. Unit tests use fake package transactions. Test on a disposable VM for the target distribution before production use.
+
+## Automatic package checks
+
+The dashboard requests a read-only plan on local package database or metadata changes
+and daily, retrying failures after 15 minutes. APT and DNF use the same transaction
+policy as a full update. Only a matching package, installed version and candidate can
+be classified. A failed check leaves candidates unverified. Checks never approve or
+apply a transaction. Manual refresh and full planning also supply a new assessment.

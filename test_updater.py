@@ -17,6 +17,29 @@ class Policy(unittest.TestCase):
         self.addCleanup(paths.stop)
         self.plan = dict(manager='apt', packages=[['example', '1', '2', 'a' * 64]], download=1, space=2)
 
+    def test_inventory(self):
+        sack = Mock()
+        current, candidate = Mock(), Mock()
+        current.name = candidate.name = 'lib'
+        current.arch = candidate.arch = 'aarch64'
+        current.version, current.release, candidate.evr = '1', '3', '2:2-1'
+        sack.query().installed().latest.return_value = [current]
+        sack.query().available().upgrades().latest.return_value = [candidate]
+        candidates = packages.dnf_candidates(sack)
+        rows = [['lib.aarch64', '1-3', '2:2-1', 'hash']]
+        self.assertEqual(packages.classify(candidates, rows), [['lib.aarch64', '1-3', '2:2-1', True]])
+        rows[0][2] = '2:2-2'
+        self.assertFalse(packages.classify(candidates, rows)[0][3])
+        self.assertIsNone(updater.bounded(rows * 2001))
+
+    def test_idle_poll(self):
+        with patch.object(updater, 'send', side_effect=[{}, {'assess': True}, {}]) as send, \
+                patch.object(packages, 'assess', side_effect=OSError) as assess:
+            updater.poll({'manager': 'apt'})
+            assess.assert_not_called()
+            updater.poll({'manager': 'apt'})
+            self.assertIsNone(send.call_args[0][1]['assessment'])
+
     def test_digest_changes(self):
         for field in ('manager', 'download', 'space', 'packages'):
             self.assertNotEqual(packages.digest(self.plan), packages.digest(dict(self.plan, **{field: None})))

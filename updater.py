@@ -1,5 +1,7 @@
 """Run via systemd with isolated Python and a root-owned installation."""
 import fcntl
+import glob
+import hashlib
 import json
 import os
 import re
@@ -55,7 +57,6 @@ def enroll(origin, server, manager):
     url = origin + '/api/reports/updater?id=' + server
     key = secrets.token_hex(32)
     config = dict(url=url, key=key, manager=manager)
-    import hashlib
     reply = send(dict(url=url, key=code), dict(register=hashlib.sha256(key.encode()).hexdigest(), manager=manager))
     if reply.get('registered') is not True:
         raise RuntimeError('Registration failed')
@@ -70,10 +71,46 @@ def deliver(config):
         PENDING.unlink()
 
 
+def inventory_key(manager):
+    # Only stat package databases and index files. No solver work on ordinary polls.
+    paths = {
+        'apt': ['/var/lib/dpkg/status', '/var/lib/apt/lists/*Packages*',
+                '/var/lib/apt/lists/*Release', '/etc/apt/preferences*', '/etc/apt/preferences.d/*'],
+        'dnf': ['/var/lib/rpm/Packages', '/var/lib/rpm/rpmdb.sqlite', '/usr/lib/sysimage/rpm/rpmdb.sqlite',
+                '/var/cache/dnf/*/repodata/repomd.xml', '/etc/yum.repos.d/*.repo', '/etc/dnf/dnf.conf'],
+    }
+    digest = hashlib.sha256()
+    for pattern in paths[manager]:
+        for path in sorted(glob.glob(pattern)):
+            try:
+                info = os.stat(path)
+            except FileNotFoundError:
+                continue
+            digest.update(repr((path, info.st_ino, info.st_size, info.st_mtime_ns)).encode())
+    return digest.hexdigest()
+
+
+def bounded(checks):
+    if checks is None or len(checks) > 2000 or len(json.dumps(checks)) > 400000:
+        return None
+    if any(not value or len(value.encode()) > 255 for row in checks for value in row[:3]):
+        return None
+    return checks
+
+
 def poll(config):
     deliver(config)
-    task = send(config, {}).get('task')
+    key = inventory_key(config['manager'])
+    reply = send(config, {'inventory': key})
+    task = reply.get('task')
     if not task:
+        if reply.get('assess') is True:
+            try:
+                checks = packages.assess(config['manager'])
+            except Exception as exc:
+                print('Package assessment failed:', type(exc).__name__, file=sys.stderr)
+                checks = None
+            send(config, {'inventory': key, 'assessment': bounded(checks)})
         return
     job, stage = task['job'], task['stage']
     if type(job) is not int or job <= 0 or stage not in ('plan', 'apply'):
@@ -99,6 +136,9 @@ def poll(config):
     except Exception as exc:
         print('Package operation failed:', type(exc).__name__, file=sys.stderr)
         result = dict(error='packages')
+    if stage == 'plan' and task['mode'] in ('refresh', 'all'):
+        result['assessment'] = bounded(result.get('assessment'))
+        result['inventory'] = key
     save(PENDING, dict(identity, seconds=int(time.monotonic() - start), **result))
     deliver(config)
 

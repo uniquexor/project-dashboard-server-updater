@@ -40,16 +40,26 @@ def review(manager, packages, download, space, approved):
     return plan
 
 
-def apt_plan(mode, approved):
+def classify(candidates, rows):
+    # Compare versions too. A solver may select a different version of the same package.
+    selected = {(name, target) for name, _, target, _ in rows}
+    return [[name, installed, candidate, (key, candidate) in selected]
+            for name, installed, candidate, key in candidates]
+
+
+def apt_plan(mode, approved, checks=None):
     import apt
     import apt_pkg
     cache = apt.Cache()
-    if not approved and not cache.update(raise_on_error=True):
+    if mode != "background" and not approved and not cache.update(raise_on_error=True):
         raise Blocked('metadata')
     with apt_pkg.SystemLock():
         cache.open()
         if cache.broken_count or cache.dpkg_journal_dirty:
             raise Blocked('broken')
+        if checks is not None:
+            candidates = [(pkg.fullname, pkg.installed.version, pkg.candidate.version, pkg.fullname)
+                          for pkg in cache if pkg.is_installed and pkg.is_upgradable and pkg.candidate]
         if mode == 'security':
             found = False
             for pkg in cache:
@@ -76,6 +86,8 @@ def apt_plan(mode, approved):
         if cache.broken_count:
             raise Blocked('broken')
         plan = review('apt', rows, sum(p.candidate.size for p in cache.get_changes()), cache.required_space, approved)
+        if checks is not None:
+            checks.extend(classify(candidates, rows))
         if approved and rows:
             os.environ['DEBIAN_FRONTEND'] = 'noninteractive'
             os.environ['NEEDRESTART_MODE'] = 'l'
@@ -85,7 +97,19 @@ def apt_plan(mode, approved):
         return plan
 
 
-def dnf_plan(mode, approved):
+def dnf_candidates(sack):
+    installed = {(p.name, p.arch): p for p in sack.query().installed().latest()}
+    result = []
+    for pkg in sack.query().available().upgrades().latest():
+        current = installed.get((pkg.name, pkg.arch))
+        if current:
+            name = pkg.name + '.' + pkg.arch
+            # The reporter uses rpm VERSION-RELEASE locally and dnf EVR for the candidate.
+            result.append((name, current.version + '-' + current.release, pkg.evr, name))
+    return result
+
+
+def dnf_plan(mode, approved, checks=None):
     import dnf
     import dnf.transaction
     with dnf.Base() as base:
@@ -93,7 +117,7 @@ def dnf_plan(mode, approved):
         base.read_all_repos()
         for repo in base.repos.iter_enabled():
             repo.skip_if_unavailable = False
-            if not approved:
+            if not approved and mode != 'background':
                 repo.metadata_expire = 0
         base.fill_sack()
         if mode == 'security':
@@ -123,6 +147,8 @@ def dnf_plan(mode, approved):
         if mode == 'security' and not rows:
             raise Blocked('security')
         plan = review('dnf', rows, downloads, space, approved)
+        if checks is not None:
+            checks.extend(classify(dnf_candidates(base.sack), rows))
         if approved and rows:
             base.download_packages(incoming)
             if any(base.package_signature_check(p)[0] != 0 for p in incoming):
@@ -137,6 +163,14 @@ def failed_units():
     return {line.split()[0] for line in output.splitlines() if line.strip()}
 
 
+def assess(manager):
+    # Background checks use local package metadata and can never commit a transaction.
+    checks = []
+    backend = {'apt': apt_plan, 'dnf': dnf_plan}[manager]
+    backend('background', None, checks)
+    return checks
+
+
 def execute(task, manager):
     mode = task['mode']
     if mode not in ('security', 'all', 'refresh') or task['stage'] not in ('plan', 'apply'):
@@ -147,13 +181,14 @@ def execute(task, manager):
     backend = {'apt': apt_plan, 'dnf': dnf_plan}[manager]
     before = failed_units() if applying else set()
     try:
-        plan = backend(mode, task['digest'] if applying else None)
+        checks = [] if not applying and mode != 'security' else None
+        plan = backend(mode, task['digest'] if applying else None, checks)
     except Exception:
         if applying:
             print('New failed units:', sorted(failed_units() - before))
         raise
     if not applying:
-        return {'plan': plan}
+        return {'plan': plan} if checks is None else {'plan': plan, 'assessment': checks}
     failed = sorted(failed_units() - before)
     reboot = os.path.exists('/run/reboot-required')
     if manager == 'dnf':
