@@ -1,7 +1,3 @@
-        # Allow a hardened existing unit to persist state without loosening ProtectSystem.
-        if [[ $6 == /var/lib/dashboard-inventory ]]; then
-            printf 'ReadWritePaths=/var/lib/dashboard-inventory\n' >>"$drop/99-release.conf"
-        fi
 #!/bin/bash
 # Adopt existing services explicitly. No credentials or application data are moved.
 set -euo pipefail
@@ -42,13 +38,21 @@ case $1 in
         printf '[Service]\nExecStart=\nExecStart=/usr/bin/php %s/current/bin/agent/agent.php\n' "$d" >"$drop/50-release.conf"
         ;;
     reporter)
-        # Arguments: non-root service account, PHP binary, existing script, JSON config, writable state folder.
+        # Arguments: non-root service account, PHP binary, existing script, JSON config, writable state folder or "send".
         [[ $# == 6 && $2 =~ ^[a-z_][a-z0-9_-]*$ && $(id -u "$2") != 0 ]]
         [[ $3 == /usr/bin/php || $3 == /usr/local/bin/php || $3 == /usr/bin/php82 ]]
-        for file in "$4" "$5" "$6"; do [[ $file =~ ^/[A-Za-z0-9_./-]+$ ]]; done
-        [[ -f $4 && -f $5 && -d $6 && -x $3 && $(id -u "$2") -gt 0 ]]
+        for file in "$4" "$5"; do [[ $file =~ ^/[A-Za-z0-9_./-]+$ ]]; done
+        [[ -f $4 && -f $5 && -x $3 && $(id -u "$2") -gt 0 ]]
         runuser -u "$2" -- test -r "$5"
-        runuser -u "$2" -- test -w "$6"
+        if [[ $6 == send ]]; then
+            # Keep the existing periodic schedule, including on rollback to a send-only reporter.
+            systemctl cat dashboard-inventory.timer >/dev/null
+            args="send $5"
+        else
+            [[ $6 =~ ^/[A-Za-z0-9_./-]+$ && -d $6 ]]
+            runuser -u "$2" -- test -w "$6"
+            args="auto $5 $6"
+        fi
         d=$base/reporter
         [[ ! -e $d/current && ! -L $d/current ]]
         install -d -m755 "$d" "$d/legacy" "$d/legacy/bin"
@@ -59,7 +63,10 @@ case $1 in
         fi
         drop=/etc/systemd/system/dashboard-inventory.service.d
         install -d -m755 "$drop"
-        printf '[Service]\nUser=%s\nExecStart=\nExecStart=%s %s/current/bin/server-reporter.php auto %s %s\n' "$2" "$3" "$d" "$5" "$6" >"$drop/99-release.conf"
+        printf '[Service]\nUser=%s\nExecStart=\nExecStart=%s %s/current/bin/server-reporter.php %s\n' "$2" "$3" "$d" "$args" >"$drop/99-release.conf"
+        if [[ $6 == /var/lib/dashboard-inventory ]]; then
+            printf 'ReadWritePaths=/var/lib/dashboard-inventory\n' >>"$drop/99-release.conf"
+        fi
         if ! systemctl cat dashboard-inventory.timer >/dev/null 2>&1; then
             printf '[Timer]\nOnBootSec=2min\nOnUnitInactiveSec=2min\n[Install]\nWantedBy=timers.target\n' >/etc/systemd/system/dashboard-inventory.timer
         fi

@@ -40,7 +40,7 @@ bash /opt/project-dashboard-server-updater/manage.sh agent
 
 The agent command adopts an existing clean, root-owned /opt/project-dashboard-agent checkout reached through /opt/project-dashboard/agent. Its original checkout remains the rollback target. The account unit must use /opt/project-dashboard/agent/account.php. Review systemd drop-ins and restart the account units between jobs if you change their paths.
 
-To adopt an existing systemd reporter, supply its non-root account, PHP binary, previous script, existing config and writable private state directory. The script creates a service override and keeps the existing timer. Remove duplicate cron scheduling for that exact reporter. The combined Linux wizard does this setup for new installations. Do not run adoption twice.
+To adopt an existing systemd reporter, supply its non-root account, PHP binary, previous script, existing config and writable private state directory. For an existing periodic timer that runs the reporter in send mode, pass the literal `send` instead of a state directory. This preserves the schedule and requires no writable directory. The script creates a service override and keeps the existing timer. Remove duplicate cron scheduling for that exact reporter. The combined Linux wizard does this setup for new installations. Do not run adoption twice.
 
 ```bash
 bash /opt/project-dashboard-server-updater/manage.sh reporter dashboard-inventory /usr/local/bin/php /opt/project-dashboard/server-reporter.php /etc/dashboard-inventory.json /var/lib/dashboard-inventory
