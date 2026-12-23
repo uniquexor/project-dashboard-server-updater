@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import packages
 import components
 
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 INFO = dict(version=VERSION, protocol=2, capabilities=['packages', 'components', 'self.update'])
 
 HOME = Path('/var/lib/project-dashboard-server-updater')

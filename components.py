@@ -22,7 +22,7 @@ PUBLIC = Path('/opt/project-dashboard-server-updater/release.pem')
 URL = 'https://raw.githubusercontent.com/uniquexor/project-dashboard-server-updater/main/releases.json'
 SOURCES = {
     'agent': ('project-dashboard-agent', ['bin/agent', 'bin/report-worker.php']),
-    'reporter': ('project-dashboard', ['bin/server-reporter.php']),
+    'reporter': ('project-dashboard-server-reporter', ['bin/server-reporter.php']),
     'builder': ('project-dashboard', ['bin/agent/' + file for file in
                                      ('agent.php', 'Updater.php', 'NodeImages.php', 'PackageFailure.php', 'Dockerfile')]),
     'updater': ('project-dashboard-server-updater', ['updater.py', 'packages.py', 'components.py']),
@@ -52,6 +52,9 @@ def verify(blob):
         require(result.returncode == 0)
     data = json.loads(payload.decode())
     require(data['format'] == 1 and set(data['releases']) == set(SOURCES))
+    # Updater 1.0.0 reads the frozen dashboard revision in releases.reporter.
+    # Only use a revision signed for the standalone repository here.
+    data['releases']['reporter'] = data['public_reporter']
     for release in data['releases'].values():
         require(re.fullmatch(VERSION, release['version']) and re.fullmatch('[a-f0-9]{40}', release['commit']))
     return data['releases']
@@ -139,7 +142,7 @@ def stage(name, release):
         git = ['git', '--git-dir=' + work + '/repo', '--work-tree=' + str(tree)]
         command(git + ['init', '-q'])
         url = 'https://github.com/uniquexor/' + repo + '.git'
-        if repo == 'project-dashboard' and (STATE / 'reporter-ssh').exists():
+        if name == 'builder' and (STATE / 'reporter-ssh').exists():
             url = 'git@github.com:uniquexor/project-dashboard.git'
             git += ['-c', 'core.sshCommand=ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i ' + str(STATE / 'reporter-ssh')]
         command(git + ['fetch', '--no-tags', '--depth=1', url, revision])

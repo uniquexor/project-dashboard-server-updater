@@ -1,3 +1,7 @@
+        # Allow a hardened existing unit to persist state without loosening ProtectSystem.
+        if [[ $6 == /var/lib/dashboard-inventory ]]; then
+            printf 'ReadWritePaths=/var/lib/dashboard-inventory\n' >>"$drop/99-release.conf"
+        fi
 #!/bin/bash
 # Adopt existing services explicitly. No credentials or application data are moved.
 set -euo pipefail

@@ -1,5 +1,5 @@
 # Windows CNG keeps the private key in the current user's key store.
-param([switch]$Initialize, [string]$Agent, [string]$Reporter, [string]$Updater,
+param([switch]$Initialize, [string]$Agent, [string]$Reporter, [string]$Builder, [string]$Updater,
       [string]$AgentVersion, [string]$ReporterVersion, [string]$UpdaterVersion, [string]$BuilderVersion)
 $ErrorActionPreference = 'Stop'
 $name = 'ProjectDashboardReleaseSigner-v1'
@@ -36,15 +36,18 @@ print(RSAPublicNumbers(e,n).public_key().public_bytes(serialization.Encoding.PEM
     $releases = [ordered]@{
         agent = @{version=$AgentVersion; commit=$Agent}
         reporter = @{version=$ReporterVersion; commit=$Reporter}
-        builder = @{version=$BuilderVersion; commit=$Reporter}
+        builder = @{version=$BuilderVersion; commit=$Builder}
         updater = @{version=$UpdaterVersion; commit=$Updater}
     }
     foreach ($r in $releases.Values) {
         if ($r.version -cnotmatch '^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$' -or $r.commit -cnotmatch '^[a-f0-9]{40}$') {
-            throw 'Pass all three reviewed release versions and full Git commit IDs.'
+            throw 'Pass all four reviewed release versions and full Git commit IDs.'
         }
     }
-    $json = ConvertTo-Json -Depth 5 -Compress -InputObject ([ordered]@{format=1; releases=$releases})
+    # The 1.0.0 worker always looks for the reporter inside the private dashboard.
+    $publicReporter = $releases.reporter
+    $releases.reporter = @{version='1.0.0'; commit='95acc9b9190fd872fd4a0dc791a58552cd88bedd'}
+    $json = ConvertTo-Json -Depth 5 -Compress -InputObject ([ordered]@{format=1; releases=$releases; public_reporter=$publicReporter})
     $bytes = [Text.Encoding]::UTF8.GetBytes($json)
     $signature = $rsa.SignData($bytes, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
     $output = ConvertTo-Json -InputObject ([ordered]@{payload=[Convert]::ToBase64String($bytes);signature=[Convert]::ToBase64String($signature)})

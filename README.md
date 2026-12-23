@@ -46,7 +46,7 @@ To adopt an existing systemd reporter, supply its non-root account, PHP binary, 
 bash /opt/project-dashboard-server-updater/manage.sh reporter dashboard-inventory /usr/local/bin/php /opt/project-dashboard/server-reporter.php /etc/dashboard-inventory.json /var/lib/dashboard-inventory
 ```
 
-The updater and agent use public GitHub HTTPS. The reporter lives in the project-dashboard repository. For private repositories, provision a read-only deploy key at /var/lib/project-dashboard-server-updater/reporter-ssh (root, 0600) and verify GitHub's host key independently in root's known_hosts. Alternatively configure read-only non-interactive Git HTTPS access for the service. Missing access aborts staging before any switch. No credentials are sent by the dashboard.
+The updater, agent and [server reporter](https://github.com/uniquexor/project-dashboard-server-reporter) use public GitHub HTTPS. Update the worker first if it still runs 1.0.0. The signed catalog retains its original reporter pin for that worker. Version 1.0.1 and later read the separate public_reporter pin. No dashboard deploy key is needed for server inventory.
 
 In the server menu choose components, select a single managed component or all, review versions and approve. A legacy installation is displayed as 0.0.0 until the first managed release. Only higher versions are planned. Latest versions are cached for one hour, refreshed during plan and apply. Releases use fixed source repositories and an RSA/SHA-256 signed catalog. The approved digest includes the exact Git commits. Staging happens before activation. Keep enough disk for a shallow Git fetch. The updater does not execute repository installation scripts.
 
@@ -57,13 +57,13 @@ The stable launcher and pinned public key are the local recovery boundary. The u
 Review the release source, bump its advertised version, test and push the source commits before publishing the catalog. For the updater also change the bootstrap version in install.sh. Use Windows PowerShell with Python cryptography on the signing account. Initialize once on a new trust domain with .\sign-release.ps1 -Initialize. Never replace an enrolled key silently. The private key stays in Windows CNG. Use the same version for each component's code and catalog, and never reuse a release version for changed code.
 
 ```powershell
-.\sign-release.ps1 -Agent $agentCommit -AgentVersion 1.0.0 -Reporter $dashboardCommit -ReporterVersion 1.0.0 -BuilderVersion 1.0.0 -Updater $updaterCommit -UpdaterVersion 1.0.0
+.\sign-release.ps1 -Agent $agentCommit -AgentVersion 1.0.0 -Reporter $reporterCommit -ReporterVersion 1.0.0 -Builder $dashboardCommit -BuilderVersion 1.0.0 -Updater $updaterCommit -UpdaterVersion 1.0.1
 git add releases.json
 git commit -m "Publish reviewed component catalog"
 git push origin main
 ```
 
-On a separate, already linked Builder host only, `bash /opt/project-dashboard-server-updater/manage.sh builder` registers an existing project-agent.service. Its server association in the dashboard must match. This updates the PHP runner, not the Docker daemon or base images. The builder uses the same read-only Git access as the inventory reporter.
+On a separate, already linked Builder host only, `bash /opt/project-dashboard-server-updater/manage.sh builder` registers an existing project-agent.service. Its server association in the dashboard must match. This updates the PHP runner, not the Docker daemon or base images. Only Builder needs read access to the private project-dashboard repository. Configure non-interactive Git HTTPS or a read-only deploy key in /var/lib/project-dashboard-server-updater/reporter-ssh (legacy filename, root, 0600) with a verified GitHub host key in root's known_hosts.
 
 ## Tests
 

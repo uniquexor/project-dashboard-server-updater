@@ -41,7 +41,8 @@ class ComponentTests(unittest.TestCase):
         key = str(self.root / 'test.pem')
         subprocess.run(['openssl', 'genrsa', '-out', key, '2048'], check=True, stderr=subprocess.PIPE)
         c.command(['openssl', 'rsa', '-in', key, '-pubout', '-out', str(c.PUBLIC)])
-        data = json.dumps(dict(format=1, releases=self.releases)).encode()
+        legacy = dict(self.releases, reporter=dict(version='1.0.0', commit='b' * 40))
+        data = json.dumps(dict(format=1, releases=legacy, public_reporter=self.releases['reporter'])).encode()
         sig = subprocess.run(['openssl', 'dgst', '-sha256', '-sign', key], input=data, stdout=subprocess.PIPE, check=True).stdout
         def envelope(payload):
             return json.dumps(dict(payload=base64.b64encode(payload).decode(), signature=base64.b64encode(sig).decode())).encode()
@@ -101,6 +102,28 @@ class ComponentTests(unittest.TestCase):
         c.switch(current, self.root / 'broken')
         c.rollback()
         self.assertEqual(c.installed()['updater'], '1.0.0')
+
+    def test_public_reporter_ignores_private_key(self):
+        (self.state / 'reporter-ssh').touch()
+        source = self.root / 'public'
+        c.command(['git', 'init', '-q', str(source)])
+        (source / 'bin').mkdir()
+        (source / 'bin/server-reporter.php').write_text('<?php echo 1;')
+        c.command(['git', '-C', str(source), 'add', '.'])
+        c.command(['git', '-C', str(source), '-c', 'user.email=test@example.org', '-c', 'user.name=test', 'commit', '-qm', 'test'])
+        revision = c.command(['git', '-C', str(source), 'rev-parse', 'HEAD'])
+        url = 'https://github.com/uniquexor/project-dashboard-server-reporter.git'
+        run = c.command
+        def local_command(args):
+            if '-l' in args:
+                return
+            self.assertNotIn('reporter-ssh', ' '.join(args))
+            return run(args)
+        with patch.dict(os.environ, {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'url.{}.insteadOf'.format(source),
+                                     'GIT_CONFIG_VALUE_0': url, 'GIT_ALLOW_PROTOCOL': 'file'}), \
+                patch.object(c, 'command', local_command):
+            path = c.stage('reporter', dict(version='1.0.1', commit=revision))
+            self.assertTrue((path / 'bin/server-reporter.php').is_file())
 
     def test_git_stage_and_check(self):
         source = self.root / 'source'
