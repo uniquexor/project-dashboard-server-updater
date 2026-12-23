@@ -59,7 +59,7 @@ The stable launcher and pinned public key are the local recovery boundary. The u
 Review the release source, bump its advertised version, test and push the source commits before publishing the catalog. For the updater also change the bootstrap version in install.sh. Use Windows PowerShell with Python cryptography on the signing account. Initialize once on a new trust domain with .\sign-release.ps1 -Initialize. Never replace an enrolled key silently. The private key stays in Windows CNG. Use the same version for each component's code and catalog, and never reuse a release version for changed code.
 
 ```powershell
-.\sign-release.ps1 -Agent $agentCommit -AgentVersion 1.1.0 -Reporter $reporterCommit -ReporterVersion 1.0.1 -Builder $dashboardCommit -BuilderVersion 1.1.0 -Updater $updaterCommit -UpdaterVersion 1.0.4
+.\sign-release.ps1 -Agent $agentCommit -AgentVersion 1.1.0 -Reporter $reporterCommit -ReporterVersion 1.0.1 -Builder $dashboardCommit -BuilderVersion 1.2.0 -Updater $updaterCommit -UpdaterVersion 1.0.4
 git add releases.json
 git commit -m "Publish reviewed component catalog"
 git push origin main
