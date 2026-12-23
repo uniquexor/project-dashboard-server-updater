@@ -195,7 +195,7 @@ def rollback():
     TRIAL.unlink()
 
 
-def execute(task, manager, save):
+def execute(task, manager, save, notify=lambda *args: None):
     try:
         releases = catalog(True)
     except Exception as exc:
@@ -205,7 +205,11 @@ def execute(task, manager, save):
         return {'plan': result}
     require(result['packages'] and packages.digest(result) == task['digest'], 'changed')
     packages.check_space(result)
-    targets = {row[0]: stage(row[0], releases[row[0]]) for row in result['packages']}
+    targets = {}
+    for row in result['packages']:
+        name = row[0]
+        notify('prepare', name)
+        targets[name] = stage(name, releases[name])
     units = services() if 'agent' in targets else []
     if 'builder' in targets:
         command(['systemctl', 'is-active', 'project-agent.service'])
@@ -213,11 +217,14 @@ def execute(task, manager, save):
         units.append('project-agent.service')
     old = {name: str((ROOT / name / 'current').resolve()) for name in targets}
     trial = dict(old=old, units=units)
+    notify('activate')
     save(TRIAL, trial)
     try:
         for name, target in targets.items():
             switch(ROOT / name / 'previous', old[name])
             switch(ROOT / name / 'current', target)
+        if units or 'reporter' in targets:
+            notify('restart')
         restart(trial)
         # Import and run the actual selected updater in a fresh interpreter.
         command([sys.executable, '-I', '-B', str(ROOT / 'updater/current/updater.py'), '--probe', str(task['job'])], 115)

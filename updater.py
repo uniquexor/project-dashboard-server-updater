@@ -16,8 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import packages
 import components
 
-VERSION = '1.0.1'
-INFO = dict(version=VERSION, protocol=2, capabilities=['packages', 'components', 'self.update'])
+VERSION = '1.0.2'
+INFO = dict(version=VERSION, protocol=2, capabilities=['packages', 'components', 'self.update', 'components.progress'])
 
 HOME = Path('/var/lib/project-dashboard-server-updater')
 CONFIG = HOME / 'config'
@@ -43,10 +43,10 @@ def save(path, data):
         os.close(fd)
 
 
-def send(config, data):
+def send(config, data, timeout=15):
     request = urllib.request.Request(config['url'], json.dumps(data).encode(), {
         'Content-Type': 'application/json', 'Authorization': 'Bearer ' + config['key']})
-    with urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open(request, timeout=15) as response:
+    with urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open(request, timeout=timeout) as response:
         return json.loads(response.read(65536))
 
 
@@ -65,6 +65,20 @@ def enroll(origin, server, manager):
     if reply.get('registered') is not True:
         raise RuntimeError('Registration failed')
     save(CONFIG, config)
+
+
+def report_progress(config, task):
+    enabled = task.get('report_progress') is True and task['stage'] == 'apply'
+
+    def notify(step, name=None):
+        nonlocal enabled
+        if enabled:
+            try:
+                send(config, dict(job=task['job'], progress=step, name=name), timeout=2)
+            except Exception:
+                # A missing progress event must never interrupt a transaction or rollback.
+                enabled = False
+    return notify
 
 
 def deliver(config):
@@ -135,7 +149,7 @@ def poll(config):
         elif job <= last['job']:
             raise packages.Blocked('policy')
         if task['mode'] == 'components':
-            result = components.execute(task, config['manager'], save)
+            result = components.execute(task, config['manager'], save, report_progress(config, task))
         else:
             result = packages.execute(task, config['manager'])
         if stage == 'plan':

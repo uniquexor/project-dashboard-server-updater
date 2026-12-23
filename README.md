@@ -50,6 +50,8 @@ The updater, agent and [server reporter](https://github.com/uniquexor/project-da
 
 In the server menu choose components, select a single managed component or all, review versions and approve. A legacy installation is displayed as 0.0.0 until the first managed release. Only higher versions are planned. Latest versions are cached for one hour, refreshed during plan and apply. Releases use fixed source repositories and an RSA/SHA-256 signed catalog. The approved digest includes the exact Git commits. Staging happens before activation. Keep enough disk for a shallow Git fetch. The updater does not execute repository installation scripts.
 
+Version 1.0.2 can report preparation, activation and service restart to a compatible dashboard. Progress is optional. Success still requires the live version check and the final receipt.
+
 The stable launcher and pinned public key are the local recovery boundary. The updater switches current and previous links under /opt/project-dashboard-releases, starts affected services and invokes a fresh updater process to check protocol, HTTPS and new component heartbeats. On failure it restores the old links. An outstanding trial after a power loss is rolled back on the next timer tick. If rollback itself fails inspect journalctl -u project-dashboard-server-updater, repair failed services and retry the timer. Keep the state directory and previous versions. The launcher and key are replaced only by a reviewed manual bootstrap. Rotating the signing key requires re-pinning it locally.
 
 ## Publishing
@@ -57,7 +59,7 @@ The stable launcher and pinned public key are the local recovery boundary. The u
 Review the release source, bump its advertised version, test and push the source commits before publishing the catalog. For the updater also change the bootstrap version in install.sh. Use Windows PowerShell with Python cryptography on the signing account. Initialize once on a new trust domain with .\sign-release.ps1 -Initialize. Never replace an enrolled key silently. The private key stays in Windows CNG. Use the same version for each component's code and catalog, and never reuse a release version for changed code.
 
 ```powershell
-.\sign-release.ps1 -Agent $agentCommit -AgentVersion 1.0.0 -Reporter $reporterCommit -ReporterVersion 1.0.0 -Builder $dashboardCommit -BuilderVersion 1.0.0 -Updater $updaterCommit -UpdaterVersion 1.0.1
+.\sign-release.ps1 -Agent $agentCommit -AgentVersion 1.0.0 -Reporter $reporterCommit -ReporterVersion 1.0.1 -Builder $dashboardCommit -BuilderVersion 1.0.0 -Updater $updaterCommit -UpdaterVersion 1.0.2
 git add releases.json
 git commit -m "Publish reviewed component catalog"
 git push origin main

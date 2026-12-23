@@ -84,9 +84,20 @@ class ComponentTests(unittest.TestCase):
                 with self.assertRaisesRegex(packages.Blocked, 'rollback'):
                     c.execute(self.task, 'apt', updater.save)
             else:
-                c.execute(self.task, 'apt', updater.save)
+                events = []
+                c.execute(self.task, 'apt', updater.save, lambda *event: events.append(event))
+                self.assertEqual(events, [('prepare', name) for name in c.SOURCES] + [('activate',), ('restart',)])
             self.assertEqual(restart.call_count, 2 if failed else 1)
             self.assertFalse(c.TRIAL.exists())
+
+    def test_progress_is_optional_and_cannot_break_installation(self):
+        with patch.object(updater, 'send', side_effect=OSError('offline')) as send:
+            updater.report_progress({}, self.task)('activate')
+            send.assert_not_called()
+            notify = updater.report_progress({}, dict(self.task, report_progress=True))
+            notify('prepare', 'agent')
+            notify('activate')
+            send.assert_called_once_with({}, dict(job=1, progress='prepare', name='agent'), timeout=2)
 
     def test_confirm(self):
         self.apply(False)
