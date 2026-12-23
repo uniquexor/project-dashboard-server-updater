@@ -36,10 +36,10 @@ done
 exec 9>"$state/lock"
 flock -n 9 || { echo 'Updater busy, retry later.' >&2; exit 1; }
 [[ ! -e $state/receipt && ! -e $state/trial ]] || { echo 'Pending operation' >&2; exit 1; }
-"$python" -I -B updater.py --check 1.0.2
+"$python" -I -B updater.py --check 1.0.3
 openssl pkey -pubin -in release.pem -noout
 install -d -m755 "$releases" "$releases/updater"
-release="$releases/updater/1.0.2-bootstrap"
+release="$releases/updater/1.0.3-bootstrap"
 [[ ! -L $release && ( ! -e $release || $(stat -c %u:%a "$release") == 0:700 ) ]] || exit 1
 install -d -m700 "$release"
 install -m600 updater.py packages.py components.py "$release/"

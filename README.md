@@ -59,7 +59,7 @@ The stable launcher and pinned public key are the local recovery boundary. The u
 Review the release source, bump its advertised version, test and push the source commits before publishing the catalog. For the updater also change the bootstrap version in install.sh. Use Windows PowerShell with Python cryptography on the signing account. Initialize once on a new trust domain with .\sign-release.ps1 -Initialize. Never replace an enrolled key silently. The private key stays in Windows CNG. Use the same version for each component's code and catalog, and never reuse a release version for changed code.
 
 ```powershell
-.\sign-release.ps1 -Agent $agentCommit -AgentVersion 1.1.0 -Reporter $reporterCommit -ReporterVersion 1.0.1 -Builder $dashboardCommit -BuilderVersion 1.1.0 -Updater $updaterCommit -UpdaterVersion 1.0.2
+.\sign-release.ps1 -Agent $agentCommit -AgentVersion 1.1.0 -Reporter $reporterCommit -ReporterVersion 1.0.1 -Builder $dashboardCommit -BuilderVersion 1.1.0 -Updater $updaterCommit -UpdaterVersion 1.0.3
 git add releases.json
 git commit -m "Publish reviewed component catalog"
 git push origin main
@@ -72,6 +72,10 @@ On a separate, already linked Builder host only, `bash /opt/project-dashboard-se
 Run `python3 -B -m unittest -v` as an ordinary Linux user. Unit tests use fake package transactions. Test on a disposable VM for the target distribution before production use.
 
 ## Automatic package checks
+
+Version 1.0.3 skips DNF reason-only entries when reading RPM versions. Removals
+still block the whole plan. The dashboard can show the failure code and, for
+blocked DNF transactions, the candidate count before policy checks.
 
 The dashboard requests a read-only plan on local package database or metadata changes
 and daily, retrying failures after 15 minutes. APT and DNF use the same transaction

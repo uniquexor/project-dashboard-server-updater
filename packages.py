@@ -7,7 +7,7 @@ import subprocess
 
 
 class Blocked(Exception):
-    pass
+    candidates = None
 
 
 def digest(plan):
@@ -112,6 +112,8 @@ def dnf_candidates(sack):
 def dnf_plan(mode, approved, checks=None):
     import dnf
     import dnf.transaction
+    import libdnf.transaction
+    reason_change = getattr(libdnf.transaction, 'TransactionItemAction_REASON_CHANGE', None)
     with dnf.Base() as base:
         base.conf.read()
         base.read_all_repos()
@@ -129,11 +131,17 @@ def dnf_plan(mode, approved, checks=None):
         rows, downloads, space = [], 0, 0
         old = {}
         for item in base.transaction or ():
-            pkg = item.pkg
+            # Reason-only entries on EL8 have no attached RPM.
+            if reason_change is not None and item.action == reason_change:
+                continue
             if item.action == dnf.transaction.PKG_UPGRADED:
+                pkg = item.pkg
                 old[(pkg.name, pkg.arch)] = pkg
             elif item.action not in (dnf.transaction.PKG_INSTALL, dnf.transaction.PKG_UPGRADE):
-                raise Blocked('remove')
+                error = Blocked('remove')
+                if checks is not None:
+                    error.candidates = len(dnf_candidates(base.sack))
+                raise error
         incoming = list(base.transaction.install_set) if base.transaction else []
         for pkg in incoming:
             previous = old.pop((pkg.name, pkg.arch), None)

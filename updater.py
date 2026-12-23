@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import packages
 import components
 
-VERSION = '1.0.2'
+VERSION = '1.0.3'
 INFO = dict(version=VERSION, protocol=2, capabilities=['packages', 'components', 'self.update', 'components.progress'])
 
 HOME = Path('/var/lib/project-dashboard-server-updater')
@@ -116,6 +116,16 @@ def bounded(checks):
     return checks
 
 
+def assessment_failure(exc):
+    # Never send exception messages or repository URLs.
+    if isinstance(exc, packages.Blocked):
+        info = {'assessment_error': str(exc)}
+        if exc.candidates is not None:
+            info['assessment_candidates'] = exc.candidates
+        return info
+    return {'assessment_error': type(exc).__name__}
+
+
 def poll(config):
     deliver(config)
     key = inventory_key(config['manager'])
@@ -124,11 +134,13 @@ def poll(config):
     if not task:
         if reply.get('assess') is True:
             try:
-                checks = packages.assess(config['manager'])
+                checks = bounded(packages.assess(config['manager']))
+                details = {} if checks is not None else {'assessment_error': 'large'}
             except Exception as exc:
                 print('Package assessment failed:', type(exc).__name__, file=sys.stderr)
                 checks = None
-            send(config, {'inventory': key, 'assessment': bounded(checks)})
+                details = assessment_failure(exc)
+            send(config, dict(details, inventory=key, assessment=checks))
         return
     job, stage = task['job'], task['stage']
     if type(job) is not int or job <= 0 or stage not in ('plan', 'apply'):
@@ -136,6 +148,7 @@ def poll(config):
     identity = dict(job=job, stage=stage)
     start = time.monotonic()
     save(PENDING, dict(identity, error='interrupted'))
+    details = {}
     try:
         last = json.loads(LAST.read_text()) if LAST.exists() else {'job': 0}
         if stage == 'apply':
@@ -159,12 +172,16 @@ def poll(config):
                 approved['selection'] = task['selection']
             save(LAST, approved)
     except packages.Blocked as exc:
+        details = assessment_failure(exc)
         result = dict(error=str(exc))
     except Exception as exc:
+        details = assessment_failure(exc)
         print('Package operation failed:', type(exc).__name__, file=sys.stderr)
         result = dict(error='component' if task['mode'] == 'components' else 'packages')
     if stage == 'plan' and task['mode'] in ('refresh', 'all'):
         result['assessment'] = bounded(result.get('assessment'))
+        if result['assessment'] is None:
+            result.update(details or {'assessment_error': 'large'})
         result['inventory'] = key
     save(PENDING, dict(identity, seconds=int(time.monotonic() - start), **result))
     deliver(config)

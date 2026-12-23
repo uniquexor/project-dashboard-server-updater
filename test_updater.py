@@ -39,6 +39,7 @@ class Policy(unittest.TestCase):
             assess.assert_not_called()
             updater.poll({'manager': 'apt'})
             self.assertIsNone(send.call_args[0][1]['assessment'])
+            self.assertEqual(send.call_args[0][1]['assessment_error'], 'OSError')
 
     def test_digest_changes(self):
         for field in ('manager', 'download', 'space', 'packages'):
@@ -84,11 +85,25 @@ class Policy(unittest.TestCase):
         item = Mock()
         item.action = dnf.transaction.PKG_ERASE
         base.transaction.__iter__.return_value = [item]
-        with patch.dict(sys.modules, {'dnf': dnf, 'dnf.transaction': dnf.transaction}):
+        libdnf = Mock()
+        libdnf.transaction.TransactionItemAction_REASON_CHANGE = 11
+        with patch.dict(sys.modules, {'dnf': dnf, 'dnf.transaction': dnf.transaction,
+                                      'libdnf': libdnf, 'libdnf.transaction': libdnf.transaction}):
             with self.assertRaisesRegex(packages.Blocked, 'remove'):
                 packages.dnf_plan('security', None)
             base.add_security_filters.assert_called_once_with('gte', types=['security'])
-            base.transaction.__iter__.return_value = []
+            reason = Mock(action=11)
+            type(reason).pkg = unittest.mock.PropertyMock(side_effect=KeyError)
+            base.transaction.__iter__.return_value = [reason]
+            base.transaction.install_set = []
+            with patch.object(packages, 'dnf_candidates', return_value=[('a', '1', '2', 'a')]):
+                self.assertEqual(packages.assess('dnf'), [['a', '1', '2', False]])
+                base.transaction.__iter__.return_value = [reason, item]
+                with self.assertRaises(packages.Blocked) as blocked:
+                    packages.assess('dnf')
+                self.assertEqual(updater.assessment_failure(blocked.exception),
+                                 {'assessment_error': 'remove', 'assessment_candidates': 1})
+            base.transaction.__iter__.return_value = [reason]
             pkg = Mock()
             pkg.repo.gpgcheck = False
             base.transaction.install_set = [pkg]
