@@ -14,6 +14,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import packages
+import components
+
+VERSION = '1.0.0'
+INFO = dict(version=VERSION, protocol=2, capabilities=['packages', 'components', 'self.update'])
 
 HOME = Path('/var/lib/project-dashboard-server-updater')
 CONFIG = HOME / 'config'
@@ -101,7 +105,7 @@ def bounded(checks):
 def poll(config):
     deliver(config)
     key = inventory_key(config['manager'])
-    reply = send(config, {'inventory': key})
+    reply = send(config, dict(inventory=key, component=INFO, releases=components.inventory()))
     task = reply.get('task')
     if not task:
         if reply.get('assess') is True:
@@ -121,21 +125,30 @@ def poll(config):
     try:
         last = json.loads(LAST.read_text()) if LAST.exists() else {'job': 0}
         if stage == 'apply':
-            if last != dict(job=job, mode=task['mode'], digest=task.get('digest')) or not last.get('digest'):
+            expected = dict(job=job, mode=task['mode'], digest=task.get('digest'))
+            if task['mode'] == 'components':
+                expected['selection'] = task['selection']
+            if last != expected or not last.get('digest'):
                 raise packages.Blocked('changed')
             # Consume authorization before touching packages, even if the machine loses power.
             save(LAST, {'job': job})
         elif job <= last['job']:
             raise packages.Blocked('policy')
-        result = packages.execute(task, config['manager'])
+        if task['mode'] == 'components':
+            result = components.execute(task, config['manager'], save)
+        else:
+            result = packages.execute(task, config['manager'])
         if stage == 'plan':
             result['digest'] = packages.digest(result['plan'])
-            save(LAST, dict(job=job, mode=task['mode'], digest=result['digest']))
+            approved = dict(job=job, mode=task['mode'], digest=result['digest'])
+            if task['mode'] == 'components':
+                approved['selection'] = task['selection']
+            save(LAST, approved)
     except packages.Blocked as exc:
         result = dict(error=str(exc))
     except Exception as exc:
         print('Package operation failed:', type(exc).__name__, file=sys.stderr)
-        result = dict(error='packages')
+        result = dict(error='component' if task['mode'] == 'components' else 'packages')
     if stage == 'plan' and task['mode'] in ('refresh', 'all'):
         result['assessment'] = bounded(result.get('assessment'))
         result['inventory'] = key
@@ -145,11 +158,26 @@ def poll(config):
 
 if __name__ == '__main__':
     os.umask(0o077)
+    if sys.argv[1:2] == ['--check']:
+        sys.exit(0 if sys.argv[2:] == [VERSION] else 1)
     if os.getuid() != 0:
         sys.exit('Run as root')
+    if sys.argv[1:2] == ['--probe']:
+        config = json.loads(CONFIG.read_text())
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            try:
+                if send(config, dict(probe=int(sys.argv[2]), component=INFO)).get('healthy') is True:
+                    sys.exit(0)
+            except OSError:
+                pass
+            time.sleep(3)
+        sys.exit('Component heartbeat timeout')
     with (HOME / 'lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if sys.argv[1:] and sys.argv[1] == '--enroll':
+        if sys.argv[1:] == ['--rollback']:
+            components.rollback()
+        elif sys.argv[1:] and sys.argv[1] == '--enroll':
             enroll(*sys.argv[2:])
         else:
             poll(json.loads(CONFIG.read_text()))
