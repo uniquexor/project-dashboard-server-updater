@@ -109,6 +109,56 @@ def dnf_candidates(sack):
     return result
 
 
+KERNEL_SET = frozenset(('kernel', 'kernel-core', 'kernel-modules'))
+
+
+def kernel_rotation(base, removed, installed, upgraded):
+    """Allow only one complete native kernel rotation at the retention limit."""
+    import rpm
+    host = os.uname()
+    arch = host.machine
+
+    def version(pkg):
+        return (str(pkg.epoch), pkg.version, pkg.release)
+
+    def complete(group):
+        if (len(group) != len(KERNEL_SET) or {p.name for p in group} != KERNEL_SET
+                or any(p.arch != arch for p in group) or len({version(p) for p in group}) != 1):
+            raise Blocked('remove')
+        return version(group[0])
+
+    oldest = complete(removed)
+    newest = complete([p for p in installed if p.name in KERNEL_SET])
+    limit = base.conf.installonly_limit
+    if (not base.conf.protect_running_kernel or limit < 3
+            or any(name in KERNEL_SET for name, _ in upgraded)):
+        raise Blocked('remove')
+
+    groups = {}
+    for pkg in base.sack.query().installed().filter(name=list(KERNEL_SET), arch=arch):
+        groups.setdefault(version(pkg), []).append(pkg)
+    if len(groups) != limit or oldest not in groups:
+        raise Blocked('remove')
+    remaining = set()
+    for evr, group in groups.items():
+        complete(group)
+        if evr == oldest:
+            continue
+        if rpm.labelCompare(oldest, evr) >= 0 or rpm.labelCompare(newest, evr) <= 0:
+            raise Blocked('remove')
+        remaining.add('{}-{}.{}'.format(evr[1], evr[2], arch))
+    if (host.release not in remaining or len(remaining) != limit - 1
+            or any('{}-{}.{}'.format(v, r, arch) in remaining for _, v, r in (oldest, newest))):
+        raise Blocked('remove')
+    # The incoming kernel cannot count as a known fallback.
+    if not any(os.path.isfile('/boot/vmlinuz-' + release)
+               and os.path.isfile('/boot/initramfs-' + release + '.img')
+               for release in remaining - {host.release}):
+        raise Blocked('remove')
+    # Empty target and checksum denote an explicit removal in the approved digest.
+    return [[p.name + '.' + arch, p.evr, '', ''] for p in removed]
+
+
 def dnf_plan(mode, approved, checks=None):
     import dnf
     import dnf.transaction
@@ -130,6 +180,7 @@ def dnf_plan(mode, approved, checks=None):
         base.resolve(allow_erasing=False)
         rows, downloads, space = [], 0, 0
         old = {}
+        removed, installs = [], []
         for item in base.transaction or ():
             # Reason-only entries on EL8 have no attached RPM.
             if reason_change is not None and item.action == reason_change:
@@ -137,11 +188,22 @@ def dnf_plan(mode, approved, checks=None):
             if item.action == dnf.transaction.PKG_UPGRADED:
                 pkg = item.pkg
                 old[(pkg.name, pkg.arch)] = pkg
-            elif item.action not in (dnf.transaction.PKG_INSTALL, dnf.transaction.PKG_UPGRADE):
+            elif item.action == dnf.transaction.PKG_INSTALL:
+                installs.append(item.pkg)
+            elif item.action == dnf.transaction.PKG_REMOVE and item.pkg.name in KERNEL_SET:
+                removed.append(item.pkg)
+            elif item.action != dnf.transaction.PKG_UPGRADE:
                 error = Blocked('remove')
                 if checks is not None:
                     error.candidates = len(dnf_candidates(base.sack))
                 raise error
+        if removed:
+            try:
+                rows.extend(kernel_rotation(base, removed, installs, old))
+            except Blocked as error:
+                if checks is not None:
+                    error.candidates = len(dnf_candidates(base.sack))
+                raise
         incoming = list(base.transaction.install_set) if base.transaction else []
         for pkg in incoming:
             previous = old.pop((pkg.name, pkg.arch), None)
@@ -191,6 +253,8 @@ def execute(task, manager):
     try:
         checks = [] if not applying and mode != 'security' else None
         plan = backend(mode, task['digest'] if applying else None, checks)
+        if not applying and not task.get('kernel_rotation') and any(not row[2] for row in plan['packages']):
+            raise Blocked('remove')
     except Exception:
         if applying:
             print('New failed units:', sorted(failed_units() - before))

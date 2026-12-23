@@ -6,7 +6,7 @@ Optional Linux package worker for Project Dashboard. Requires systemd and the di
 
 Enrolling grants the dashboard authority to schedule system package upgrades as root. Only connect a dashboard and OS repositories you trust. A compromised dashboard can approve its own plans. Use an independent backup and console or SSH recovery path. Stop the timer to suspend new jobs.
 
-The worker refreshes metadata and resolves packages locally. Plans include versions, package checksums and estimated disk requirements. Security mode uses trusted APT candidate archives ending in -security or DNF security advisories. Dependencies may also be installed. Without relevant metadata, check manually. APT uses conservative upgrades and preserves existing dpkg configuration files on conflict. DNF requires GPG checks and already trusted keys. Removals, replacements and downgrades block the transaction. Review disk usage separately for unusual mount layouts.
+The worker refreshes metadata and resolves packages locally. Plans include versions, package checksums and estimated disk requirements. Security mode uses trusted APT candidate archives ending in -security or DNF security advisories. Dependencies may also be installed. Without relevant metadata, check manually. APT uses conservative upgrades and preserves existing dpkg configuration files on conflict. DNF requires GPG checks and already trusted keys. Removals, replacements and downgrades block the transaction except for the DNF kernel retention case described below. Review disk usage separately for unusual mount layouts.
 
 After password confirmation in the dashboard the worker resolves again, checks the local plan digest and consumes its authorization before installing. The root-only receipt survives connection loss. Interrupted tasks report an error on the next poll. No automatic rollback. Package hooks can restart services. Newly failed systemd services and reboot hints are reported after installation.
 
@@ -59,7 +59,7 @@ The stable launcher and pinned public key are the local recovery boundary. The u
 Review the release source, bump its advertised version, test and push the source commits before publishing the catalog. For the updater also change the bootstrap version in install.sh. Use Windows PowerShell with Python cryptography on the signing account. Initialize once on a new trust domain with .\sign-release.ps1 -Initialize. Never replace an enrolled key silently. The private key stays in Windows CNG. Use the same version for each component's code and catalog, and never reuse a release version for changed code.
 
 ```powershell
-.\sign-release.ps1 -Agent $agentCommit -AgentVersion 1.1.0 -Reporter $reporterCommit -ReporterVersion 1.0.1 -Builder $dashboardCommit -BuilderVersion 1.1.0 -Updater $updaterCommit -UpdaterVersion 1.0.3
+.\sign-release.ps1 -Agent $agentCommit -AgentVersion 1.1.0 -Reporter $reporterCommit -ReporterVersion 1.0.1 -Builder $dashboardCommit -BuilderVersion 1.1.0 -Updater $updaterCommit -UpdaterVersion 1.0.4
 git add releases.json
 git commit -m "Publish reviewed component catalog"
 git push origin main
@@ -73,8 +73,15 @@ Run `python3 -B -m unittest -v` as an ordinary Linux user. Unit tests use fake p
 
 ## Automatic package checks
 
-Version 1.0.3 skips DNF reason-only entries when reading RPM versions. Removals
-still block the whole plan. The dashboard can show the failure code and, for
+DNF reason-only entries do not provide RPM versions. Version 1.0.4 permits one
+removal exception at the configured retention limit. DNF must replace the oldest
+native kernel, kernel-core and kernel-modules set with a newer complete set.
+The running kernel and a separate installed fallback with boot files must remain.
+Each removal has an empty target and checksum in the reviewed plan. The worker
+rechecks the policy and plan digest before applying. Update the dashboard first
+so the review screen supports removal rows.
+
+The dashboard can show the failure code and, for
 blocked DNF transactions, the candidate count before policy checks.
 
 The dashboard requests a read-only plan on local package database or metadata changes
