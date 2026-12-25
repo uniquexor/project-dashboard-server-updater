@@ -38,7 +38,7 @@ case $1 in
         printf '[Service]\nExecStart=\nExecStart=/usr/bin/php %s/current/bin/agent/agent.php\n' "$d" >"$drop/50-release.conf"
         ;;
     reporter)
-        # Arguments: non-root service account, PHP binary, existing script, JSON config, writable state folder or "send".
+        # Arguments: non-root service user, PHP binary, existing script, JSON config, writable state folder or "send".
         [[ $# == 6 && $2 =~ ^[a-z_][a-z0-9_-]*$ && $(id -u "$2") != 0 ]]
         [[ $3 == /usr/bin/php || $3 == /usr/local/bin/php || $3 == /usr/bin/php82 ]]
         for file in "$4" "$5"; do [[ $file =~ ^/[A-Za-z0-9_./-]+$ ]]; done

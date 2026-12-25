@@ -38,9 +38,9 @@ systemctl is-active project-dashboard-server-updater.timer
 bash /opt/project-dashboard-server-updater/manage.sh agent
 ```
 
-The agent command adopts an existing clean, root-owned /opt/project-dashboard-agent checkout reached through /opt/project-dashboard/agent. Its original checkout remains the rollback target. The account unit must use /opt/project-dashboard/agent/account.php. Review systemd drop-ins and restart the account units between jobs if you change their paths.
+The agent command adopts an existing clean, root-owned /opt/project-dashboard-agent checkout reached through /opt/project-dashboard/agent. Its original checkout remains the rollback target. The worker unit must use /opt/project-dashboard/agent/account.php. Review systemd drop-ins and restart the worker units between jobs if you change their paths.
 
-To adopt an existing systemd reporter, supply its non-root account, PHP binary, previous script, existing config and writable private state directory. For an existing periodic timer that runs the reporter in send mode, pass the literal `send` instead of a state directory. This preserves the schedule and requires no writable directory. The script creates a service override and keeps the existing timer. Remove duplicate cron scheduling for that exact reporter. The combined Linux wizard does this setup for new installations. Do not run adoption twice.
+To adopt an existing systemd reporter, supply its non-root user, PHP binary, previous script, existing config and writable private state directory. For an existing periodic timer that runs the reporter in send mode, pass the literal `send` instead of a state directory. This preserves the schedule and requires no writable directory. The script creates a service override and keeps the existing timer. Remove duplicate cron scheduling for that exact reporter. The combined Linux wizard does this setup for new installations. Do not run adoption twice.
 
 ```bash
 bash /opt/project-dashboard-server-updater/manage.sh reporter dashboard-inventory /usr/local/bin/php /opt/project-dashboard/server-reporter.php /etc/dashboard-inventory.json /var/lib/dashboard-inventory
@@ -56,7 +56,7 @@ The stable launcher and pinned public key are the local recovery boundary. The u
 
 ## Publishing
 
-Review the release source, bump its advertised version, test and push the source commits before publishing the catalog. For the updater also change the bootstrap version in install.sh. Use Windows PowerShell with Python cryptography on the signing account. Initialize once on a new trust domain with .\sign-release.ps1 -Initialize. Never replace an enrolled key silently. The private key stays in Windows CNG. Use the same version for each component's code and catalog, and never reuse a release version for changed code.
+Review the release source, bump its advertised version, test and push the source commits before publishing the catalog. For the updater also change the bootstrap version in install.sh. Use Windows PowerShell with Python cryptography for the user who signs releases. Initialize once on a new trust domain with .\sign-release.ps1 -Initialize. Never replace an enrolled key silently. The private key stays in Windows CNG. Use the same version for each component's code and catalog, and never reuse a release version for changed code.
 
 ```powershell
 .\sign-release.ps1 -Agent $agentCommit -AgentVersion 1.1.0 -Reporter $reporterCommit -ReporterVersion 1.0.1 -Builder $dashboardCommit -BuilderVersion 1.2.0 -Updater $updaterCommit -UpdaterVersion 1.0.4
